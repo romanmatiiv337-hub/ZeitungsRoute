@@ -1,0 +1,243 @@
+
+ <!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ZeitungsRoute</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+* { box-sizing: border-box; }
+body {
+margin: 0;
+background: #111827;
+color: white;
+font-family: Arial, sans-serif;
+}
+header {
+padding: 14px;
+background: #1f2937;
+font-size: 23px;
+font-weight: bold;
+}
+#map { height: 58vh; width: 100%; }
+.panel { padding: 12px; }
+button {
+background: #2563eb;
+color: white;
+border: 0;
+border-radius: 9px;
+padding: 13px;
+margin: 4px;
+font-size: 15px;
+}
+.green { background: #15803d; }
+#status {
+color: #93c5fd;
+padding: 8px;
+font-size: 14px;
+}
+#progress { padding: 10px; }
+</style>
+</head>
+<body>
+
+<header>🗺️ ZeitungsRoute v0.2</header>
+
+<div id="progress"></div>
+<div id="map"></div>
+
+<div class="panel">
+<button onclick="startGPS()">📍 Моє GPS</button>
+<button onclick="showAll()">🗺️ Всі точки</button>
+<button onclick="nearest()">➡️ Найближча</button>
+<button class="green" onclick="toggleDone()">Доставлені</button>
+<div id="status">GPS ще не підключено</div>
+</div>
+
+<script>
+const map = L.map('map').setView([48.081, 9.205], 13);
+
+L.tileLayer(
+'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+{
+maxZoom: 19,
+attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+const points = [
+[48.0880,9.2200],
+[48.0870,9.2160],
+[48.0860,9.2130],
+[48.0850,9.2100],
+[48.0840,9.2070],
+[48.0830,9.2040],
+[48.0820,9.2010],
+[48.0810,9.1980],
+[48.0800,9.1950],
+[48.0790,9.1920],
+[48.0780,9.1890],
+[48.0770,9.1860],
+[48.0760,9.1890],
+[48.0770,9.1930],
+[48.0780,9.1970],
+[48.0790,9.2010],
+[48.0800,9.2050],
+[48.0810,9.2090],
+[48.0820,9.2130],
+[48.0830,9.2170]
+];
+
+let done = [];
+try {
+done = JSON.parse(localStorage.getItem('zr_done') || '[]');
+} catch(e) {}
+
+let markers = [];
+let gps = null;
+let position = null;
+let watch = null;
+let hideDone = false;
+
+function draw() {
+markers.forEach(m => map.removeLayer(m));
+markers = [];
+
+points.forEach((p,i) => {
+const delivered = done.includes(i);
+if(hideDone && delivered) return;
+
+const color = delivered ? '#16a34a' :
+i < 6 ? '#dc2626' : '#f59e0b';
+
+const marker = L.circleMarker(p,{
+radius: 10,
+color: 'white',
+weight: 2,
+fillColor: color,
+fillOpacity: 1
+}).addTo(map);
+
+marker.bindTooltip(String(i+1),{
+permanent: true,
+direction: 'top'
+});
+
+marker.bindPopup(
+'<b>Тестова точка '+(i+1)+'</b><br>'+
+(delivered ? 'Доставлено' : 'Очікує доставки')+
+'<br><button onclick="deliver('+i+')">'+
+(delivered ? 'Скасувати доставку' : 'Доставлено')+
+'</button>'
+);
+markers.push(marker);
+});
+
+document.getElementById('progress').textContent =
+'Доставлено: '+done.length+' / '+points.length;
+}
+
+function deliver(i) {
+if(done.includes(i)){
+done = done.filter(n => n !== i);
+} else {
+done.push(i);
+}
+try {
+localStorage.setItem('zr_done',JSON.stringify(done));
+} catch(e) {
+document.getElementById('status').textContent =
+'Не вдалося зберегти прогрес';
+}
+map.closePopup();
+draw();
+}
+
+function startGPS() {
+if(!navigator.geolocation){
+document.getElementById('status').textContent =
+'GPS недоступний';
+return;
+}
+if(watch !== null){
+if(position) map.setView(position,17);
+return;
+}
+
+watch = navigator.geolocation.watchPosition(
+p => {
+const first = !position;
+position = [p.coords.latitude,p.coords.longitude];
+
+if(!gps){
+gps = L.circleMarker(position,{
+radius: 10,
+color: 'white',
+weight: 3,
+fillColor: '#2563eb',
+fillOpacity: 1
+}).addTo(map).bindPopup('Ти тут');
+} else {
+gps.setLatLng(position);
+}
+
+gps.bringToFront();
+if(first) map.setView(position,16);
+
+document.getElementById('status').textContent =
+'GPS активний. Точність: '+Math.round(p.coords.accuracy)+' м';
+},
+e => {
+document.getElementById('status').textContent =
+'GPS: '+e.message;
+if(watch !== null) navigator.geolocation.clearWatch(watch);
+watch = null;
+},
+{enableHighAccuracy:true,maximumAge:2000,timeout:20000}
+);
+}
+
+function showAll(){
+map.fitBounds(L.latLngBounds(points),{padding:[25,25]});
+}
+
+function nearest(){
+if(!position){
+alert('Спочатку увімкни GPS');
+return;
+}
+
+let best = -1;
+let distance = Infinity;
+
+points.forEach((p,i)=>{
+if(done.includes(i)) return;
+const d = map.distance(position,p);
+if(d < distance){
+distance = d;
+best = i;
+}
+});
+
+if(best === -1){
+alert('Усі точки доставлено!');
+return;
+}
+
+map.setView(points[best],17);
+document.getElementById('status').textContent =
+'Найближча точка: '+(best+1)+
+' — '+Math.round(distance)+' м по прямій';
+}
+
+function toggleDone(){
+hideDone = !hideDone;
+draw();
+}
+
+draw();
+showAll();
+</script>
+</body>
+</html>
